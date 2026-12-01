@@ -250,6 +250,27 @@ shared snapshot at approval. Analysis: `report/key_sharing_report.md`.
 Honest limit: server-held keys + in-system `K_share` ⇒ not pure end-to-end vs
 server breach (see report). Prototype only.
 
+## Assignment 3 — PDF digital signatures
+
+Uploaded **PDFs** can be **digitally signed** by their owner with their **own
+private key**; the signature is **embedded in the PDF**; the app **verifies**
+it. **Signing & verification are implemented in `app/pdfsign.py`** (hand-rolled
+**RSA PKCS#1 v1.5 + SHA-256**, **CMS/PKCS#7 `SignedData`**, **X.509 self-signed**
+cert, **PDF incremental update**, full **`/ByteRange`** coverage, strict checks).
+Libraries only for key generation, hashing, raw RSA key material, and **PDF
+reading/writing** (`pypdf`, added). Keypair **generated if absent**
+(`sharing.ensure_user_keys`, reused from Assignment 2; RSA-2048 private key
+wrapped under `MASTER_KEY`; public key `GET /account/key.pem`).
+
+- `POST /sign/<file_id>` — owner-only + CSRF; PDF-only; returns `*.signed.pdf`
+  (original untouched; nothing stored).
+- `GET /verify` + `POST /verify` — re-upload a signed PDF; in-app result.
+- **Bonus:** standard **PAdES-style `/adbe.pkcs7.detached`**; verified externally
+  with `pdfsig` ("Signature is Valid") and `openssl smime -verify`. Self-signed ⇒
+  signature valid but certificate issuer unknown; **not** a trusted-CA identity;
+  no revocation. See `report/assignment3_signing_report.md` (≤2 pages). Tests:
+  `tests/test_pdfsign.py`, `tests/test_signing_routes.py`.
+
 ## Production warning
 
 This code is a course assignment, not a secure storage system. The mandated
