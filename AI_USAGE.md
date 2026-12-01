@@ -26,9 +26,19 @@ benchmark methodology text were drafted by the AI from the measured results and
 edited by me before I accepted them. All benchmark numbers come from runs of
 `benchmarks/benchmark.py` on my machine; no figure was invented.
 
+## Assignment 2 additions
+
+Same AI coding assistant, inline execution against a written plan
+(`docs/superpowers/plans/2026-12-01-key-sharing.md`, TDD per task, 90 → 113
+tests). I verified every AI-written behavior against the running tests; **the
+Assignment-2 report (`report/key_sharing_report.md`) is a starting draft — I
+must review, verify every claim, and not submit unverified AI content.**
+
 ## Shared conversation evidence
 
 - **Share URL:** `ai-usage/session-chat.md`
+- **Assignment-2 conversation link:** _TO ADD by me at submission._
+- **Assignment-2 screenshots:** _TO ADD by me at submission._
 
 ## Screenshot evidence
 

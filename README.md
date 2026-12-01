@@ -64,8 +64,18 @@ auth in `app/auth.py`, SQLite schema in `app/models.py`, storage/DB glue in
 
 ## Setup
 
-Requires Python 3.12 + pip dependencies (Flask, Flask-Login, Flask-WTF,
+Requires Python 3.12+ + pip dependencies (Flask, Flask-Login, Flask-WTF,
 Argon2, PyCryptodome, python-dotenv, pytest).
+
+**uv (recommended for this repo; repository renamed `key_sharing`):**
+
+```bash
+uv venv information-security
+uv pip install --python information-security/bin/python -r requirements.txt
+source information-security/bin/activate
+```
+
+The `information-security` virtual environment is git-ignored.
 
 Install a Miniforge environment (either way works):
 
@@ -130,7 +140,7 @@ register a user first — every file belongs to one account only.
 conda run -n legalaid-vault python -m pytest -q
 ```
 
-Verified: 90 passed.
+Verified: 113 passed.
 
 ## Benchmarks
 
@@ -219,6 +229,26 @@ in-memory plaintext, so respect RAM when raising.
   cover the normal path, not SIGHUP mid-request).
 - **Benchmark numbers are WSL2 machine-specific.**
 - **Prototype only.** Do NOT store real client data with this code.
+
+## Assignment 2 — user-to-user sharing (Approach A)
+
+Users can share their private data (documents, images, ...) with one another.
+`GET /shared` + `POST /share/request`: requester asks an owner; owner approves
+and picks which owned file to share (or denies); **recipient-generated fresh
+symmetric key `K_share` (32 B)**; separate shared copy re-encrypted with the
+UNCHANGED pipeline using `K_share` as master key in `instance/shared/`;
+**`K_share` stored AES-256-GCM-wrapped under `HKDF-SHA256(master, context=share-key-wrap)`**,
+never plaintext; key delivered OUT-OF-BAND protected with **asymmetric
+encryption**: `RSA-OAEP-SHA256(K_share, requester RSA-2048 public key)` artifact
+(`GET /share/artifact/<id>(.txt)`, `GET /account/key.pem` for own private key);
+requester-only `GET /shared/download/<id>`; owner-only `POST /share/revoke/<id>`
+(revoked + shared copy removed; cannot retract what requester already has);
+CSRF + `@login_required` + generic 404; no app networking; no new dependency.
+`app/sharing.py`, additive `share_requests`/`shares` schema + per-user keypair
+(`ensure_user_keys`, private key wrapped under master). Originals untouched;
+shared snapshot at approval. Analysis: `report/key_sharing_report.md`.
+Honest limit: server-held keys + in-system `K_share` ⇒ not pure end-to-end vs
+server breach (see report). Prototype only.
 
 ## Production warning
 
