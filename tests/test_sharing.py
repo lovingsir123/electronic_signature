@@ -130,3 +130,18 @@ def test_tampered_wrapped_key_blocks_access(app):
     db.execute("UPDATE shares SET wrapped_key = ? WHERE id = ?", (b"\x00" * 48, share["id"]))
     db.commit()
     assert sharing.open_shared(db, share["id"], requester_id=requester, master=master, shared_dir=shared_dir) is None
+
+
+def test_tampered_shared_blob_blocks_access(app):
+    db = get_db()
+    owner, requester, file_id = setup_users_and_file(app)
+    master = app.config["MASTER_KEY_BYTES"]
+    shared_dir = app.config["SHARED_FOLDER"]
+    rid = sharing.create_request(db, owner_name="owner", requester_id=requester, note="")
+    share = sharing.approve(db, rid, owner_id=owner, file_id=file_id, master=master, shared_dir=shared_dir)
+    db.commit()
+    path = os.path.join(shared_dir, share["id"] + ".bin")
+    blob = bytearray(open(path, "rb").read())
+    blob[-1] ^= 1
+    open(path, "wb").write(bytes(blob))
+    assert sharing.open_shared(db, share["id"], requester_id=requester, master=master, shared_dir=shared_dir) is None
