@@ -43,5 +43,7 @@
     {% else %}
     <p>No files yet. Upload one above.</p>
     {% endif %}
+    <p class="note"><a href="{{ url_for('vault.shared') }}">Sharing</a>: request access
+    to another user's private data, or share yours.</p>
 </section>
 {% endblock %}

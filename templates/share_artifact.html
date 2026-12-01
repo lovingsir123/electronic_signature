@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Share key artifact - Legal-Aid Vault{% endblock %}
+{% block content %}
+<section class="card">
+    <h2>Symmetric key artifact for share <code>{{ share['id'] }}</code></h2>
+    <p class="note">
+    The recipient's <strong>symmetric key</strong> is not shown here. What follows
+    is that key <strong>encrypted with asymmetric encryption</strong> (RSA-OAEP-SHA256)
+    to the requester's registered public key. The system also stores the symmetric
+    key itself securely (wrapped under the server master key).
+    </p>
+    <p><strong>Send this artifact to the requester through an alternative channel
+    outside this application</strong> (e.g. email or WhatsApp). Only the requester's
+    private key can recover the symmetric key; the channel itself cannot read it.</p>
+    <textarea readonly rows="6" cols="64" style="width:100%">{{ artifact_b64 }}</textarea>
+    <p><a href="{{ url_for('vault.share_artifact_txt', share_id=share['id']) }}">Download artifact (.txt)</a></p>
+    <p class="note">Requester: <code>{{ share['requester_id'] }}</code>.
+    Keep this artifact + the requester private key apart from the app; revoke any time.</p>
+    <p><a href="{{ url_for('vault.shared') }}">Back to sharing</a></p>
+</section>
+{% endblock %}

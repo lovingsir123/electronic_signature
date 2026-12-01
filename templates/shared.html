@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Sharing - Legal-Aid Vault{% endblock %}
+{% block content %}
+<section class="card">
+    <h2>Request access to someone's private data</h2>
+    <form method="post" action="{{ url_for('vault.share_request') }}">
+        {{ request_form.hidden_tag() }}
+        <label for="owner_username">Owner username</label>
+        {{ request_form.owner_username(id="owner_username") }}
+        <label for="note">What do you need? (optional)</label>
+        {{ request_form.note(id="note") }}
+        <button type="submit">Request access</button>
+    </form>
+    <p class="note">Ask a user for access to their files (documents, images, ...).
+    They choose what to share, or deny. No plaintext filenames are shown.</p>
+</section>
+
+<section class="card">
+    <h2>Requests for you</h2>
+    {% if pending %}
+    <table>
+        <thead><tr><th scope="col">From</th><th scope="col">Requested</th><th scope="col">Note</th><th scope="col">Share which file</th></tr></thead>
+        <tbody>
+        {% for r in pending %}
+        <tr>
+            <td>{{ names.get(r['requester_id'], r['requester_id']) }}</td>
+            <td>{{ r['created_at'] }}</td>
+            <td>{{ r['note'] }}</td>
+            <td>
+                {% if files %}
+                <form class="inline" method="post" action="{{ url_for('vault.share_approve', request_id=r['id']) }}">
+                    {{ approve_form.hidden_tag() }}
+                    <select name="file_id">
+                        {% for f in files %}<option value="{{ f['id'] }}">{{ f['id'] }}</option>{% endfor %}
+                    </select>
+                    <button type="submit">Approve &amp; share</button>
+                </form>
+                <form class="inline" method="post" action="{{ url_for('vault.share_deny', request_id=r['id']) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit">Deny</button>
+                </form>
+                {% else %}<span class="note">No files to share.</span>{% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% else %}<p>No pending requests.</p>{% endif %}
+</section>
+
+<section class="card">
+    <h2>Requests you've sent</h2>
+    {% if sent %}
+    <ul>{% for r in sent %}<li>→ {{ names.get(r['owner_id'], r['owner_id']) }}: {{ r['status'] }}</li>{% endfor %}</ul>
+    {% else %}<p>None.</p>{% endif %}
+</section>
+
+<section class="card">
+    <h2>Shares you've created</h2>
+    {% if owned %}
+    <table><tbody>
+    {% for s in owned %}
+    <tr>
+        <td><code>{{ s['id'] }}</code></td>
+        <td>with {{ names.get(s['requester_id'], s['requester_id']) }}</td>
+        <td>{{ 'revoked' if s['revoked'] else 'active' }}</td>
+        <td>
+            {% if not s['revoked'] %}
+            <a href="{{ url_for('vault.share_artifact', share_id=s['id']) }}">key artifact</a>
+            <form class="inline" method="post" action="{{ url_for('vault.share_revoke', share_id=s['id']) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit">Revoke</button>
+            </form>
+            {% endif %}
+        </td>
+    </tr>
+    {% endfor %}
+    </tbody></table>
+    {% else %}<p>None.</p>{% endif %}
+</section>
+
+<section class="card">
+    <h2>Shared with you</h2>
+    {% if received %}
+    <table><tbody>
+    {% for s in received %}
+    <tr>
+        <td>from {{ names.get(s['owner_id'], s['owner_id']) }}</td>
+        <td><code>{{ s['id'] }}</code></td>
+        <td>{{ 'revoked' if s['revoked'] else 'active' }}</td>
+        <td>{% if not s['revoked'] %}<a href="{{ url_for('vault.shared_download', share_id=s['id']) }}">Download</a>
+            <a href="{{ url_for('vault.share_artifact', share_id=s['id']) }}">key artifact</a>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody></table>
+    {% else %}<p>Nothing shared with you.</p>{% endif %}
+    <p class="note">Your own asymmetric keypair backs the out-of-band channel:
+    <a href="{{ url_for('vault.own_private_key') }}">download your private key</a>
+    (to read key artifacts yourself; your public key stays in this system).</p>
+</section>
+{% endblock %}

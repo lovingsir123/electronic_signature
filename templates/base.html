@@ -12,6 +12,7 @@
     <nav>
         {% if current_user.is_authenticated %}
             <a href="{{ url_for('vault.dashboard') }}">Dashboard</a>
+            <a href="{{ url_for('vault.shared') }}">Sharing</a>
             <a href="{{ url_for('vault.logout') }}">Log out</a>
         {% else %}
             <a href="{{ url_for('vault.login') }}">Log in</a>

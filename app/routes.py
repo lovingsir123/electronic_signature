@@ -12,9 +12,9 @@ from wtforms.validators import DataRequired
 
 from db import get_db
 
-from . import storage
+from . import sharing, storage
 from .auth import register_user, verify_or_lock
-from .models import list_files_for_owner
+from .models import list_files_for_owner, list_shares_for_owner, list_shares_for_requester, list_pending_for_owner, list_requests_for_requester
 
 bp = Blueprint("vault", __name__)
 
@@ -73,6 +73,22 @@ class UploadForm(FlaskForm):
 class DeleteForm(FlaskForm):
     # CSRF token only; FlaskForm injects it via hidden_tag().
     submit = SubmitField("Delete")
+
+
+class RequestForm(FlaskForm):
+    owner_username = StringField("Owner username", validators=[DataRequired()])
+    note = StringField("What do you need? (optional)")
+    submit = SubmitField("Request access")
+
+
+class ApproveForm(FlaskForm):
+    file_id = StringField("File", validators=[DataRequired()])
+    submit = SubmitField("Approve & share")
+
+
+class CsrfForm(FlaskForm):
+    # CSRF token only; FlaskForm injects it via hidden_tag().
+    submit = SubmitField("Submit")
 
 
 @bp.app_template_filter("hsize")
@@ -217,3 +233,205 @@ def delete(file_id):
     else:
         flash("Request rejected.")
     return redirect(url_for("vault.dashboard"))
+
+
+# --- assignment-2 sharing -----------------------------------------------------
+
+SHARE_REQUEST_MSG = "Access request sent."
+SHARE_REQUEST_FAILED_MSG = "Could not send request. Check the username."
+SHARE_APPROVED_MSG = (
+    "Shared. Send the key artifact to the requester through an alternate "
+    "channel outside this app (e.g. email or WhatsApp)."
+)
+SHARE_DENIED_MSG = "Request denied."
+SHARE_REVOKED_MSG = "Share revoked."
+SHARE_FAILED_MSG = "Sharing failed."
+KEY_NOT_FOUND_MSG = "Key not found."
+SHARED_NOT_FOUND_MSG = "Not found."
+
+
+def _uid() -> int:
+    return int(current_user.get_id())
+
+
+def _usernames(db, ids) -> dict:
+    ids = [i for i in {int(i) for i in ids if i is not None}]
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    rows = db.execute(f"SELECT id, username FROM users WHERE id IN ({marks})", ids).fetchall()
+    return {r["id"]: r["username"] for r in rows}
+
+
+@bp.post("/share/request")
+@login_required
+def share_request():
+    form = RequestForm()
+    if form.validate_on_submit():
+        db = get_db()
+        rid = sharing.create_request(
+            db, owner_name=form.owner_username.data, requester_id=_uid(),
+            note=(form.note.data or "").strip(),
+        )
+        if rid is not None:
+            db.commit()
+            flash(SHARE_REQUEST_MSG)
+        else:
+            flash(SHARE_REQUEST_FAILED_MSG)
+    else:
+        flash(SHARE_REQUEST_FAILED_MSG)
+    return redirect(url_for("vault.shared"))
+
+
+@bp.get("/shared")
+@login_required
+def shared():
+    db = get_db()
+    uid = _uid()
+    pending = list_pending_for_owner(db, uid)
+    sent = list_requests_for_requester(db, uid)
+    owned = list_shares_for_owner(db, uid)
+    received = list_shares_for_requester(db, uid)
+    names = _usernames(
+        db,
+        [r["owner_id"] for r in pending] + [r["requester_id"] for r in pending]
+        + [r["owner_id"] for r in sent] + [r["requester_id"] for r in owned]
+        + [r["owner_id"] for r in received],
+    )
+    return render_template(
+        "shared.html",
+        request_form=RequestForm(),
+        approve_form=ApproveForm(),
+        csrf_form=CsrfForm(),
+        files=list_files_for_owner(db, uid),
+        pending=pending, sent=sent, owned=owned, received=received,
+        names=names,
+    )
+
+
+@bp.post("/share/approve/<int:request_id>")
+@login_required
+def share_approve(request_id):
+    form = ApproveForm()
+    if not form.validate_on_submit():
+        abort(404)
+    db = get_db()
+    share = sharing.approve(
+        db, request_id, owner_id=_uid(), file_id=form.file_id.data.strip(),
+        master=current_app.config["MASTER_KEY_BYTES"],
+        shared_dir=current_app.config["SHARED_FOLDER"],
+    )
+    if share is None:
+        abort(404)
+    db.commit()
+    flash(SHARE_APPROVED_MSG)
+    return redirect(url_for("vault.share_artifact", share_id=share["id"]))
+
+
+@bp.post("/share/deny/<int:request_id>")
+@login_required
+def share_deny(request_id):
+    form = CsrfForm()
+    if not form.validate_on_submit():
+        abort(404)
+    db = get_db()
+    if not sharing.deny(db, request_id, owner_id=_uid()):
+        abort(404)
+    db.commit()
+    flash(SHARE_DENIED_MSG)
+    return redirect(url_for("vault.shared"))
+
+
+@bp.post("/share/revoke/<share_id>")
+@login_required
+def share_revoke(share_id):
+    form = CsrfForm()
+    if not form.validate_on_submit():
+        abort(404)
+    db = get_db()
+    if not sharing.revoke(
+        db, share_id, owner_id=_uid(), shared_dir=current_app.config["SHARED_FOLDER"]
+    ):
+        abort(404)
+    db.commit()
+    flash(SHARE_REVOKED_MSG)
+    return redirect(url_for("vault.shared"))
+
+
+def _artifact_share(share_id):
+    """Share row visible to owner or requester, not revoked, or None."""
+    share = sharing.get_share(get_db(), share_id)
+    if (
+        share is None
+        or share["revoked"]
+        or _uid() not in (share["owner_id"], share["requester_id"])
+    ):
+        return None
+    return share
+
+
+@bp.get("/share/artifact/<share_id>")
+@login_required
+def share_artifact(share_id):
+    share = _artifact_share(share_id)
+    if share is None:
+        abort(404)
+    artifact = sharing.artifact_for(share)
+    return render_template("share_artifact.html", share=share, artifact_b64=_b64(artifact))
+
+
+@bp.get("/share/artifact/<share_id>.txt")
+@login_required
+def share_artifact_txt(share_id):
+    share = _artifact_share(share_id)
+    if share is None:
+        abort(404)
+    return _b64(sharing.artifact_for(share)) + "\n", 200, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Disposition": f'attachment; filename="share-{share_id}.key.txt"',
+        "Cache-Control": "no-store",
+    }
+
+
+def _b64(data: bytes) -> str:
+    import base64
+
+    return base64.b64encode(data).decode("ascii")
+
+
+@bp.get("/shared/download/<share_id>")
+@login_required
+def shared_download(share_id):
+    result = sharing.open_shared(
+        get_db(), share_id, requester_id=_uid(),
+        master=current_app.config["MASTER_KEY_BYTES"],
+        shared_dir=current_app.config["SHARED_FOLDER"],
+    )
+    if result is None:
+        abort(404)  # generic 404: not-found / not-requester / revoked / tamper
+    plaintext, meta = result
+    ext = (meta.get("filename") or "").rpartition(".")[-1].lower()
+    return send_file(
+        io.BytesIO(plaintext),
+        mimetype=SAFE_MIMES.get(ext, "application/octet-stream"),
+        download_name=meta["filename"],
+        as_attachment=True,
+    )
+
+
+@bp.get("/account/key.pem")
+@login_required
+def own_private_key():
+    db = get_db()
+    uid = _uid()
+    master = current_app.config["MASTER_KEY_BYTES"]
+    sharing.ensure_user_keys(db, uid, master)
+    db.commit()
+    priv = sharing.requester_private_key(db, uid, master)
+    if priv is None:
+        abort(404)
+    return priv.decode("ascii"), 200, {
+        "Content-Type": "application/x-pem-file",
+        "Content-Disposition": f'attachment; filename="user-{uid}-private-key.pem"',
+        "Cache-Control": "no-store",
+    }
