@@ -411,12 +411,14 @@ def shared_download(share_id):
         abort(404)  # generic 404: not-found / not-requester / revoked / tamper
     plaintext, meta = result
     ext = (meta.get("filename") or "").rpartition(".")[-1].lower()
-    return send_file(
+    response = send_file(
         io.BytesIO(plaintext),
         mimetype=SAFE_MIMES.get(ext, "application/octet-stream"),
         download_name=meta["filename"],
         as_attachment=True,
     )
+    response.headers["Cache-Control"] = "no-store"  # shared plaintext must not cache
+    return response
 
 
 @bp.get("/account/key.pem")

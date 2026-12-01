@@ -341,6 +341,8 @@ def wrap_secret(master: bytes, label: str, context: bytes, secret: bytes) -> tup
 
 def unwrap_secret(master: bytes, label: str, context: bytes, nonce: bytes, blob: bytes) -> bytes:
     """Inverse of wrap_secret; any tamper/wrong key -> CryptoError."""
+    if not isinstance(master, bytes) or len(master) < 32:
+        raise CryptoError("key unwrapping failed")
     try:
         key = HKDF(master, 32, context, SHA256, context=label.encode())
         if len(blob) < 16 or len(nonce) != 12:
