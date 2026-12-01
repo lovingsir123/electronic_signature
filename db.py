@@ -61,5 +61,5 @@ def register(app) -> None:
     # Ensure instance directories exist for runtime data.
     os.makedirs(os.path.dirname(app.config["DATABASE"]), exist_ok=True)
     os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
-    os.makedirs(app.config["SHARED_FOLDER"], exist_ok=True)
+    # shared blobs directory is created on demand by app.sharing.approve
 
