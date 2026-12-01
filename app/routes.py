@@ -12,7 +12,7 @@ from wtforms.validators import DataRequired
 
 from db import get_db
 
-from . import sharing, storage
+from . import pdfsign, sharing, storage
 from .auth import register_user, verify_or_lock
 from .models import list_files_for_owner, list_shares_for_owner, list_shares_for_requester, list_pending_for_owner, list_requests_for_requester
 
@@ -437,3 +437,72 @@ def own_private_key():
         "Content-Disposition": f'attachment; filename="user-{uid}-private-key.pem"',
         "Cache-Control": "no-store",
     }
+
+
+# ---------------------------------------------------------------------------
+# Assignment 3: PDF digital signatures (own keypair; embedded; verify)
+# ---------------------------------------------------------------------------
+PDF_EXT = "pdf"
+SIGNED_PDF_MIME = "application/pdf"
+
+
+def _is_pdf(meta, plaintext: bytes) -> bool:
+    name = (meta.get("filename") or "").lower()
+    return name.endswith(".pdf") and plaintext.startswith(b"%PDF-")
+
+
+@bp.post("/sign/<file_id>")
+@login_required
+def sign_pdf(file_id):
+    form = CsrfForm()
+    if not form.validate_on_submit():
+        abort(400)
+    uid = _uid()
+    db = get_db()
+    master = current_app.config["MASTER_KEY_BYTES"]
+    loaded = storage.load_user_file(uid, file_id, master=master)
+    if loaded is None:
+        abort(404)  # not found OR not owner OR crypto failure
+    plaintext, meta = loaded
+    if not _is_pdf(meta, plaintext):
+        abort(404)  # only PDFs can be signed; generic
+    # generate a keypair for users who do not yet have one
+    sharing.ensure_user_keys(db, uid, master)
+    db.commit()
+    priv = sharing.requester_private_key(db, uid, master)
+    if priv is None:
+        abort(404)
+    name = current_user.username
+    try:
+        signed = pdfsign.sign_pdf(plaintext, priv, name=name)
+    except pdfsign.PdfSignError:
+        abort(400)
+    base = (meta.get("filename") or "document.pdf").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    return send_file(
+        io.BytesIO(signed),
+        mimetype=SIGNED_PDF_MIME,
+        download_name=f"{base}.signed.pdf",
+        as_attachment=True,
+    )
+
+
+@bp.get("/verify")
+@login_required
+def verify_form():
+    return render_template("verify.html", result=None)
+
+
+@bp.post("/verify")
+@login_required
+def verify_pdf():
+    form = CsrfForm()
+    if not form.validate_on_submit():
+        abort(400)
+    f = request.files.get("file")
+    if f is None or not f.filename:
+        return render_template("verify.html", result=None, error="No file selected.")
+    data = f.read()
+    if len(data) > current_app.config.get("MAX_CONTENT_LENGTH", 64 * 1024 * 1024):
+        return render_template("verify.html", result=None, error="File too large.")
+    result = pdfsign.verify_pdf(data)
+    return render_template("verify.html", result=result)

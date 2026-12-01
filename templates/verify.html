@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Verify signed PDF{% endblock %}
+{% block content %}
+<h1>Verify a signed PDF</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if result is not none %}
+  {% if result.valid %}
+    <p class="ok"><strong>Signature is Valid.</strong></p>
+    {% if result.signer_name %}<p>Signer: {{ result.signer_name }}</p>{% endif %}
+    {% if result.signing_time %}<p>Signing time: {{ result.signing_time }}</p>{% endif %}
+    <p>Total document signed: {{ result.covers_document }}</p>
+  {% else %}
+    <p class="error"><strong>Signature is NOT valid.</strong></p>
+    <p>{{ result.reason }}</p>
+  {% endif %}
+{% endif %}
+<form method="post" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Signed PDF <input type="file" name="file" accept="application/pdf" required></label>
+  <button type="submit">Verify</button>
+</form>
+{% endblock %}
