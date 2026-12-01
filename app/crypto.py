@@ -306,3 +306,93 @@ def decrypt_file(
         raise CryptoError("integrity check failed")
 
     return plaintext, meta
+
+
+# --- assignment-2 sharing primitives (additive; nothing above is modified) ----
+
+from Crypto.Cipher import PKCS1_OAEP
+from Crypto.Hash import SHA256 as _RSA_SHA256
+from Crypto.PublicKey import RSA
+
+_SHARE_KEY_WRAP_LABEL = "share-key-wrap"
+_USER_KEY_WRAP_LABEL = "user-privkey-wrap"
+_RSA_KEY_BITS = 2048
+
+
+def wrap_secret(master: bytes, label: str, context: bytes, secret: bytes) -> tuple[bytes, bytes]:
+    """AES-256-GCM wrap `secret`; key = HKDF-SHA256(master, 32, salt=context, context=label).
+
+    AAD = context. Returns (nonce12, ciphertext+tag). Any failure -> CryptoError.
+    """
+    if not isinstance(master, bytes) or len(master) < 32:
+        raise CryptoError("key wrapping failed")
+    try:
+        key = HKDF(master, 32, context, SHA256, context=label.encode())
+        nonce = get_random_bytes(12)
+        cipher = AES.new(key, AES.MODE_GCM, nonce=nonce, mac_len=16)
+        cipher.update(context)
+        ct, tag = cipher.encrypt_and_digest(secret)
+        return nonce, ct + tag
+    except CryptoError:
+        raise
+    except Exception:
+        raise CryptoError("key wrapping failed") from None
+
+
+def unwrap_secret(master: bytes, label: str, context: bytes, nonce: bytes, blob: bytes) -> bytes:
+    """Inverse of wrap_secret; any tamper/wrong key -> CryptoError."""
+    try:
+        key = HKDF(master, 32, context, SHA256, context=label.encode())
+        if len(blob) < 16 or len(nonce) != 12:
+            raise CryptoError("key unwrapping failed")
+        cipher = AES.new(key, AES.MODE_GCM, nonce=nonce, mac_len=16)
+        cipher.update(context)
+        return cipher.decrypt_and_verify(blob[:-16], blob[-16:])
+    except CryptoError:
+        raise
+    except Exception:
+        raise CryptoError("key unwrapping failed") from None
+
+
+def wrap_share_key(master: bytes, share_id: str, k_share: bytes) -> tuple[bytes, bytes]:
+    """Wrap K_share under HKDF(master, context=share_id, label=share-key-wrap)."""
+    return wrap_secret(master, _SHARE_KEY_WRAP_LABEL, share_id.encode("utf-8"), k_share)
+
+
+def unwrap_share_key(master: bytes, share_id: str, nonce: bytes, blob: bytes) -> bytes:
+    """Unwrap a stored K_share; generic CryptoError on any failure."""
+    return unwrap_secret(master, _SHARE_KEY_WRAP_LABEL, share_id.encode("utf-8"), nonce, blob)
+
+
+def wrap_user_key(master: bytes, user_id: int, pem: bytes) -> tuple[bytes, bytes]:
+    """Wrap a user's RSA private-key PEM under master (label user-privkey-wrap)."""
+    return wrap_secret(master, _USER_KEY_WRAP_LABEL, str(user_id).encode("ascii"), pem)
+
+
+def unwrap_user_key(master: bytes, user_id: int, nonce: bytes, blob: bytes) -> bytes:
+    """Unwrap a user's RSA private-key PEM; generic CryptoError on failure."""
+    return unwrap_secret(master, _USER_KEY_WRAP_LABEL, str(user_id).encode("ascii"), nonce, blob)
+
+
+def generate_keypair() -> tuple[bytes, bytes]:
+    """Fresh RSA-2048 keypair; returns (public_pem, private_pem)."""
+    key = RSA.generate(_RSA_KEY_BITS)
+    return key.publickey().export_key(), key.export_key()
+
+
+def rsa_wrap(pub_pem: bytes, secret: bytes) -> bytes:
+    """RSA-OAEP-SHA256 encrypt `secret` to a PEM public key. CryptoError on failure."""
+    try:
+        key = RSA.import_key(pub_pem)
+        return PKCS1_OAEP.new(key, hashAlgo=_RSA_SHA256).encrypt(secret)
+    except Exception:
+        raise CryptoError("key wrapping failed") from None
+
+
+def rsa_unwrap(priv_pem: bytes, blob: bytes) -> bytes:
+    """RSA-OAEP-SHA256 decrypt with a PEM private key. CryptoError on failure."""
+    try:
+        key = RSA.import_key(priv_pem)
+        return PKCS1_OAEP.new(key, hashAlgo=_RSA_SHA256).decrypt(blob)
+    except Exception:
+        raise CryptoError("key unwrapping failed") from None
