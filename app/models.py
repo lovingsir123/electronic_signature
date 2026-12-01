@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS share_requests (
 CREATE TABLE IF NOT EXISTS shares (
     id TEXT PRIMARY KEY,        -- uuid4 hex, internal
     request_id INTEGER REFERENCES share_requests(id),
-    file_id TEXT NOT NULL REFERENCES files(id),
+    file_id TEXT NOT NULL,      -- original file id (audit); shared copy is an independent snapshot, no FK
     owner_id INTEGER NOT NULL REFERENCES users(id),
     requester_id INTEGER NOT NULL REFERENCES users(id),
     wrapped_key BLOB NOT NULL,  -- K_share AES-GCM wrapped under HKDF(master, share-key-wrap)

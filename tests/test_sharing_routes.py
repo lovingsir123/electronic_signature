@@ -138,3 +138,22 @@ def test_csrf_required_on_new_posts(tmp_path):
     # no token -> 400, same as assignment-1 upload CSRF behavior
     assert c.post("/share/request", data={"owner_username": "x"}).status_code == 400
     assert c.post("/share/revoke/x").status_code == 400
+
+
+def test_delete_original_after_sharing_keeps_snapshot(app):
+    owner = app.test_client()
+    requester = app.test_client()
+    register_login(owner, "owner")
+    register_login(requester, "requester")
+    owner.post("/upload", data={"file": (io.BytesIO(PLAINTEXT), "a.txt")})
+    fid = first_file_id(app)
+    requester.post("/share/request", data={"owner_username": "owner"})
+    with app.app_context():
+        rid = get_db().execute("SELECT id FROM share_requests").fetchone()[0]
+    owner.post(f"/share/approve/{rid}", data={"file_id": fid})
+    sid = only_share_id(app)
+    # deleting the original must not be blocked by the share FK; snapshot survives
+    r = owner.post(f"/delete/{fid}")
+    assert r.status_code in (200, 302)
+    assert requester.get(f"/shared/download/{sid}").status_code == 200
+    assert requester.get(f"/shared/download/{sid}").data == PLAINTEXT
