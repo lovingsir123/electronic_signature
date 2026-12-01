@@ -6,3 +6,6 @@ pycryptodome
 python-dotenv
 pytest
 
+
+# Assignment 3 (app/pdfsign.py): PDF read/write only; NOT for signing
+pypdf
