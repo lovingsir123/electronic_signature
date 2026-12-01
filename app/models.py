@@ -22,6 +22,26 @@ CREATE TABLE IF NOT EXISTS files (
     public_token TEXT UNIQUE NOT NULL,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS share_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    requester_id INTEGER NOT NULL REFERENCES users(id),
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending | approved | denied
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS shares (
+    id TEXT PRIMARY KEY,        -- uuid4 hex, internal
+    request_id INTEGER REFERENCES share_requests(id),
+    file_id TEXT NOT NULL REFERENCES files(id),
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    requester_id INTEGER NOT NULL REFERENCES users(id),
+    wrapped_key BLOB NOT NULL,  -- K_share AES-GCM wrapped under HKDF(master, share-key-wrap)
+    key_nonce BLOB NOT NULL,    -- 12-byte nonce for wrapped_key
+    asym_blob BLOB NOT NULL,    -- RSA-OAEP-SHA256 K_share to requester pubkey (out-of-band artifact)
+    revoked INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
@@ -36,6 +56,14 @@ def create_tables(db) -> None:
     cols = {r[1] for r in db.execute("PRAGMA table_info(files)")}
     if "sha256" not in cols:
         db.execute("ALTER TABLE files ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''")
+    # Additive migration: assignment-1 databases gain per-user key columns.
+    user_cols = {r[1] for r in db.execute("PRAGMA table_info(users)")}
+    if "pubkey_pem" not in user_cols:
+        db.execute("ALTER TABLE users ADD COLUMN pubkey_pem BLOB")
+    if "privkey_wrapped" not in user_cols:
+        db.execute("ALTER TABLE users ADD COLUMN privkey_wrapped BLOB")
+    if "privkey_nonce" not in user_cols:
+        db.execute("ALTER TABLE users ADD COLUMN privkey_nonce BLOB")
 
 
 def insert_user(db, username: str, password_hash: str) -> int:
@@ -100,3 +128,102 @@ def list_files_for_owner(db, owner_id: int):
         "WHERE owner_id = ? ORDER BY created_at DESC, id DESC",
         (owner_id,),
     ).fetchall()
+
+
+# --- assignment-2 sharing -----------------------------------------------------
+
+
+def insert_share_request(db, *, owner_id: int, requester_id: int, note: str = "") -> int:
+    """Insert a pending share request; returns its id. Caller enforces requester != owner."""
+    cur = db.execute(
+        "INSERT INTO share_requests (owner_id, requester_id, note, status) "
+        "VALUES (?, ?, ?, 'pending')",
+        (owner_id, requester_id, note),
+    )
+    return cur.lastrowid
+
+
+def get_share_request(db, request_id: int):
+    """Return one share_requests row, or None."""
+    return db.execute(
+        "SELECT * FROM share_requests WHERE id = ?", (request_id,)
+    ).fetchone()
+
+
+def list_pending_for_owner(db, owner_id: int):
+    """Pending requests addressed to this owner (approval inbox)."""
+    return db.execute(
+        "SELECT * FROM share_requests WHERE owner_id = ? AND status = 'pending' "
+        "ORDER BY created_at DESC, id DESC",
+        (owner_id,),
+    ).fetchall()
+
+
+def list_requests_for_requester(db, requester_id: int):
+    """Requests this user has sent, any status."""
+    return db.execute(
+        "SELECT * FROM share_requests WHERE requester_id = ? "
+        "ORDER BY created_at DESC, id DESC",
+        (requester_id,),
+    ).fetchall()
+
+
+def set_request_status(db, request_id: int, status: str) -> bool:
+    """Set request status; caller enforces owner + currently pending."""
+    cur = db.execute(
+        "UPDATE share_requests SET status = ? WHERE id = ?", (status, request_id)
+    )
+    return cur.rowcount == 1
+
+
+def insert_share(db, *, share_id: str, request_id: int | None, file_id: str,
+                 owner_id: int, requester_id: int, wrapped_key: bytes,
+                 key_nonce: bytes, asym_blob: bytes) -> str:
+    """Insert one share row; returns share_id."""
+    db.execute(
+        "INSERT INTO shares (id, request_id, file_id, owner_id, requester_id, "
+        "wrapped_key, key_nonce, asym_blob) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (share_id, request_id, file_id, owner_id, requester_id,
+         wrapped_key, key_nonce, asym_blob),
+    )
+    return share_id
+
+
+def get_share(db, share_id: str):
+    """Return one shares row, or None."""
+    return db.execute("SELECT * FROM shares WHERE id = ?", (share_id,)).fetchone()
+
+
+def list_shares_for_requester(db, requester_id: int):
+    """Shares addressed to this requester (incl. revoked; caller filters)."""
+    return db.execute(
+        "SELECT * FROM shares WHERE requester_id = ? ORDER BY created_at DESC, id DESC",
+        (requester_id,),
+    ).fetchall()
+
+
+def list_shares_for_owner(db, owner_id: int):
+    """Shares this owner created (incl. revoked; caller filters)."""
+    return db.execute(
+        "SELECT * FROM shares WHERE owner_id = ? ORDER BY created_at DESC, id DESC",
+        (owner_id,),
+    ).fetchall()
+
+
+def revoke_share(db, share_id: str, owner_id: int) -> bool:
+    """Mark revoked; only the owner can revoke; returns True if a row changed."""
+    cur = db.execute(
+        "UPDATE shares SET revoked = 1 WHERE id = ? AND owner_id = ? AND revoked = 0",
+        (share_id, owner_id),
+    )
+    return cur.rowcount == 1
+
+
+def set_user_keys(db, user_id: int, *, pubkey_pem: bytes, privkey_wrapped: bytes,
+                  privkey_nonce: bytes) -> None:
+    """Set this user's RSA public key + wrapped private key."""
+    db.execute(
+        "UPDATE users SET pubkey_pem = ?, privkey_wrapped = ?, privkey_nonce = ? "
+        "WHERE id = ?",
+        (pubkey_pem, privkey_wrapped, privkey_nonce, user_id),
+    )

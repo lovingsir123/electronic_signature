@@ -13,6 +13,7 @@ MAX_CONTENT_LENGTH = 64 * 1024 * 1024  # 64 MiB
 
 DATABASE = os.path.join(_BASE_DIR, "instance", "vault.db")
 UPLOAD_FOLDER = os.path.join(_BASE_DIR, "instance", "uploads")
+SHARED_FOLDER = os.path.join(_BASE_DIR, "instance", "shared")
 
 SECRET_KEY = os.environ.get("SECRET_KEY")
 MASTER_KEY = os.environ.get("MASTER_KEY")
